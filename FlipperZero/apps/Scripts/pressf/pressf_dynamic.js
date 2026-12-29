@@ -8,14 +8,16 @@
  * curves over an integer step number x (consecutive, starting at 0):
  *     floor(x)       = 1.43489516568 ^ x
  *     randomCoeff(x) = 1.40511582648 ^ x
- * The bases were chosen so that x = 0 -> (1, 1) and the default x = 10 -> (37, 30).
- * x is capped at 50 (51 steps).
+ * The bases were chosen so that x = 0 -> (1, 1) and x = 10 -> (37, 30);
+ * the default is x = 8 -> (18, 15). x is capped at 50 (51 steps).
  *
- * UI: a submenu with one row per step (0..50). Each row shows the triplet
- * "step, floor, +random avg" with durations in coarse units (s / h / d / y)
- * so long delays stay readable. The physical Up/Down buttons move the cursor
- * down the 51 rows; Center confirms the chosen step (the only way a Flipper JS
- * view is notified of a selection), and Back stops the script.
+ * UI: a submenu with one row per step (0..50). The default step is the first
+ * row (easiest to select); the remaining steps follow in ascending order
+ * (0..7, then 9..50). Each row shows the triplet "step, floor, +random avg"
+ * with durations in coarse units (s / h / d / y) so long delays stay readable.
+ * The physical Up/Down buttons move the cursor down the 51 rows; Center
+ * confirms the chosen step (the only way a Flipper JS view is notified of a
+ * selection), and Back stops the script.
  *
  * The header is a message channel to the user (not a copy of the selected row):
  *   "First keypress..."            on startup
@@ -39,7 +41,7 @@ badusb.setup();
 // Exponential curve bases (x = 10 lands on 37 / 30, x = 0 on 1 / 1).
 const FLOOR_CURVE_BASE = 1.43489516568;     // floor (sec)      = base ^ x
 const RANDOM_COEFF_BASE = 1.40511582648;    // random coeff (sec) = base ^ x
-const DEFAULT_DELAY_STEP = 10;              // initial x
+const DEFAULT_DELAY_STEP = 8;               // initial x (row 0, easiest to select)
 const MAX_DELAY_STEP = 50;                  // upper cap for x
 const DELAY_STEP_COUNT = MAX_DELAY_STEP + 1; // 0..50 inclusive = 51 steps
 
@@ -129,10 +131,21 @@ function showMessage(state, text) {
     }
 }
 
-// 51 rows, one per step.
-let rows = [];
+// Row order: the default step first (easiest to select, the submenu cursor
+// starts at row 0), then the remaining steps in ascending order.
+let rowSteps = [DEFAULT_DELAY_STEP];
 for (let x = 0; x < DELAY_STEP_COUNT; x++) {
-    rows.push(rowLabel(x));
+    if (x !== DEFAULT_DELAY_STEP) rowSteps.push(x);
+}
+
+// Map a submenu row index to its delay step (inverse of the row order above).
+function stepForRow(row) {
+    return rowSteps[row];
+}
+
+let rows = [];
+for (let r = 0; r < rowSteps.length; r++) {
+    rows.push(rowLabel(rowSteps[r]));
 }
 
 state.submenuView = submenu.makeWith(
@@ -140,28 +153,31 @@ state.submenuView = submenu.makeWith(
     rows
 );
 
-// Show the list. The submenu cursor starts at row 0; the active step is the
-// one the timer is using (see the "Step N:" header messages once adjusted).
+// Show the list. The submenu cursor starts at row 0, which holds the default
+// step the timer is using (see the "Step N:" header messages once adjusted).
 gui.viewDispatcher.switchTo(state.submenuView);
 
-// Center confirms a row -> a new delay step is chosen. Recompute the
-// descriptively-named delay values from the full-precision curves and re-init
-// the countdown with a FRESH randomized delay, so the new step takes effect
-// immediately instead of the old countdown continuing. No keypress is sent
-// here -- the key is only sent when the countdown reaches zero on a timer tick.
-// The submenu stays visible (Ok does not leave it), so the user can immediately
-// keep adjusting with Up/Down.
+// Center confirms a row -> a new delay step is chosen. The row index maps to
+// a step via stepForRow (row 0 is the default, the rest ascend). Recompute
+// the descriptively-named delay values from the full-precision curves and
+// re-init the countdown with a FRESH randomized delay, so the new step takes
+// effect immediately instead of the old countdown continuing. No keypress is
+// sent here -- the key is only sent when the countdown reaches zero on a
+// timer tick.
+// The submenu stays visible (Ok does not leave it), so the user can
+// immediately keep adjusting with Up/Down.
 eventLoop.subscribe(state.submenuView.chosen, function (subscription, index, evLoop, state) {
-    state.delayStep = index;
-    state.delayFloor = FLOOR_BY_STEP[index];
-    state.randomExtraDelayCoefficient = RANDOM_COEFF_BY_STEP[index];
+    let step = stepForRow(index);
+    state.delayStep = step;
+    state.delayFloor = FLOOR_BY_STEP[step];
+    state.randomExtraDelayCoefficient = RANDOM_COEFF_BY_STEP[step];
     // Re-init the countdown: floor + a random amount in [0, coefficient).
     state.countdown =
         nextCountdown(state.delayFloor, state.randomExtraDelayCoefficient);
-    showMessage(state, "Step " + index.toString() + ": " +
+    showMessage(state, "Step " + step.toString() + ": " +
         formatDuration(state.delayFloor) + " +" +
         formatDuration(state.randomExtraDelayCoefficient / 2));
-    print("Delay step " + index.toString() + ": floor " + state.delayFloor.toString() +
+    print("Delay step " + step.toString() + ": floor " + state.delayFloor.toString() +
         "s, +random avg " + (state.randomExtraDelayCoefficient / 2).toString() +
         "s, countdown re-init to " + state.countdown.toString() + "s");
 }, eventLoop, state);

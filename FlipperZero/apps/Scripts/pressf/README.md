@@ -16,13 +16,15 @@ BadUSB is not connected it shows an error and retries in 1 s.
 
 Spams the `F` keypress at randomized intervals with a **selectable** delay.
 The delay is a floor plus a random extra, both derived from gentle exponential
-curves over 51 selectable "steps" (step 10 is the default: 37 s floor, ~30 s
-random range; step 0: 1 s / 1 s; capped at step 50). A submenu lists all steps
-as `NN, floor, +random avg` rows (step zero-padded to two digits, durations in
-coarse units s/h/d/y): the physical Up/Down buttons move the cursor, Center
-commits the chosen step, and the Back button stops the script. The submenu
-header is a message channel to the user (startup, live countdown, commit,
-BadUSB-offline error).
+curves over 51 selectable "steps" (the default is step 8: ~18 s floor, ~15 s
+random range; step 0: 1 s / 1 s; step 10: 37 s / ~30 s; capped at step 50).
+A submenu lists all steps as `NN, floor, +random avg` rows (step zero-padded to
+two digits, durations in coarse units s/h/d/y). The default step is the first
+row (easiest to select, since the submenu cursor starts at row 0); the
+remaining steps follow in ascending order. The physical Up/Down buttons move
+the cursor, Center commits the chosen step, and the Back button stops the
+script. The submenu header is a message channel to the user (startup, live
+countdown, commit, BadUSB-offline error).
 
 ## Running tests
 

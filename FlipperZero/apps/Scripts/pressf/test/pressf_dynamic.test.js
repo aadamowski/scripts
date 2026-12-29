@@ -5,9 +5,10 @@
  * Executes the REAL pressf_dynamic.js against faithful mocks of the Momentum (mJS)
  * runtime and asserts the delay model + control flow:
  *   - delay curves (floor = 1.43489516568^x, coeff = 1.40511582648^x)
- *   - default step 10 -> (37, 30); step 0 -> (1, 1); cap at step 50
- *   - 51-row submenu (one per step), each row a "NN, floor, +avg" triplet
- *     (step zero-padded to two digits) with durations in coarse units (s/h/d/y)
+ *   - default step 8 -> (18, 15); step 10 -> (37, 30); step 0 -> (1, 1); cap at step 50
+ *   - 51-row submenu: row 0 is the default step, the remaining rows ascend
+ *     (one per step), each row a "NN, floor, +avg" triplet (step zero-padded
+ *     to two digits) with durations in coarse units (s/h/d/y)
  *   - header acts as a message channel: "First keypress...", "Sent 'f', next in …"
  *     (refreshed every timer tick with the live countdown), "Step …",
  *     "ERROR: BadUSB offline" (not a duplicate of a row label)
@@ -136,20 +137,21 @@ const sandbox = {
 };
 
 // ---- Scripted event sequence ----------------------------------------------
-// Step / delay values at each point:
-//   start  step 10 -> floor 37,   coeff 30
-//   50    step 50 -> floor ~6.93e7, coeff ~2.43e7
-//   0     step 0  -> floor 1,     coeff 1
+// Row order (default first): row 0 -> step 8, rows 1..8 -> steps 0..7,
+// rows 9..50 -> steps 9..50. Step / delay values at each point:
+//   start  step 8  -> floor ~18, coeff ~15   (default, row 0)
+//   row 50 step 50 -> floor ~6.93e7, coeff ~2.43e7
+//   row 1  step 0  -> floor 1,    coeff 1
 // Each "chosen" commit must re-init the countdown to a fresh randomized delay
 // (floor + random*[0,coeff)) WITHOUT sending a key. The tick immediately after
 // the step-50 commit runs with that large re-init countdown (no press), proving
 // the old short countdown no longer continues.
 pumpQueue = [
-    { type: "tick", countdown: 1 },            // step10 press -> "Sent 'f', next in [37..66]s" (press #1)
-    { type: "chosen", index: 50 },             // re-init countdown to [floor50, floor50+coeff50) -> "Step 50: …"
+    { type: "tick", countdown: 1 },            // default step8 press -> "Sent 'f', next in [18..32]s" (press #1)
+    { type: "chosen", index: 50 },             // row 50 = step 50 -> re-init to [floor50, floor50+coeff50) -> "Step 50: …"
     { type: "tick" },                          // re-init countdown (large) -1 -> "Sent 'f', next in <X>y" (NO press)
     { type: "tick", countdown: 1, connected: false }, // error -> "ERROR: BadUSB offline"
-    { type: "chosen", index: 0, connected: true },    // re-init countdown to 1 -> "Step 0: 1s +0.5s"
+    { type: "chosen", index: 1, connected: true },    // row 1 = step 0 -> re-init countdown to 1 -> "Step 0: 1s +0.5s"
     { type: "tick", countdown: 1 },            // step0 press -> "Sent 'f', next in 1s" (press #2)
     { type: "nav" },                           // back button -> stop
 ];
@@ -171,19 +173,31 @@ assert.ok(eventLoop._ctx.nav, "navigation handler must be subscribed");
 assert.ok(eventLoop._ctx.timer, "timer handler must be subscribed");
 
 // ---- 2. Row labels: "NN, floor, +avg", step zero-padded, coarse units -------
-assert.strictEqual(rows[0], "00, 1s, +0.5s", "row 0 must be '00, 1s, +0.5s' -> " + rows[0]);
-assert.strictEqual(rows[10], "10, 37s, +15s", "row 10 must be '10, 37s, +15s' -> " + rows[10]);
-assert.strictEqual(rows[20], "20, 1369s, +450s", "row 20 must be '20, 1369s, +450s' -> " + rows[20]);
-assert.strictEqual(rows[30], "30, 14.1h, +3.7h", "row 30 must be '30, 14.1h, +3.7h' -> " + rows[30]);
-assert.strictEqual(rows[50], "50, 2.2y, +140.6d", "row 50 must be '50, 2.2y, +140.6d' -> " + rows[50]);
-// Zero-padded step index: every single-digit step (0..9) is rendered "0N".
+// Row order (default first): row 0 -> step 8, rows 1..8 -> steps 0..7,
+// rows 9..50 -> steps 9..50.
+assert.strictEqual(rows[0], "08, 18s, +7.6s", "row 0 must be the default '08, 18s, +7.6s' -> " + rows[0]);
+assert.strictEqual(rows[1], "00, 1s, +0.5s", "row 1 must be '00, 1s, +0.5s' (step 0) -> " + rows[1]);
+assert.strictEqual(rows[10], "10, 37s, +15s", "row 10 must be '10, 37s, +15s' (step 10) -> " + rows[10]);
+assert.strictEqual(rows[20], "20, 1369s, +450s", "row 20 must be '20, 1369s, +450s' (step 20) -> " + rows[20]);
+assert.strictEqual(rows[30], "30, 14.1h, +3.7h", "row 30 must be '30, 14.1h, +3.7h' (step 30) -> " + rows[30]);
+assert.strictEqual(rows[50], "50, 2.2y, +140.6d", "row 50 must be '50, 2.2y, +140.6d' (step 50) -> " + rows[50]);
+// Row 0 must be the default step: its step field is the two-digit default.
+assert.strictEqual(rows[0].split(",")[0], "08", "row 0 step field must be the default '08'");
+// The default step must not appear a second time in the list (no duplicates).
+assert.strictEqual(rows.filter((r) => r.split(",")[0] === "08").length, 1,
+    "the default step '08' must appear exactly once");
+// Zero-padded step index: every single-digit step is rendered "0N" wherever it
+// appears. Row order: row 0 -> step 8, rows 1..8 -> steps 0..7, rows 9..50 ->
+// steps 9..50.
 {
+    const rowToStep = (r) => (r === 0 ? 8 : (r <= 8 ? r - 1 : r));
     const pad = (n) => (n < 10 ? "0" + n : "" + n);
-    for (let n = 0; n <= 9; n++) {
-        assert.ok(rows[n].startsWith(pad(n) + ", "),
-            "row " + n + " must start with zero-padded '" + pad(n) + ", ' -> " + rows[n]);
-        assert.strictEqual(rows[n].split(",")[0], pad(n),
-            "row " + n + " step field must be '" + pad(n) + "'");
+    for (let r = 0; r < 51; r++) {
+        const n = rowToStep(r);
+        assert.ok(rows[r].startsWith(pad(n) + ", "),
+            "row " + r + " (step " + n + ") must start with zero-padded '" + pad(n) + ", ' -> " + rows[r]);
+        assert.strictEqual(rows[r].split(",")[0], pad(n),
+            "row " + r + " step field must be '" + pad(n) + "'");
     }
     // Two-digit steps are NOT padded (no extra leading zero).
     assert.strictEqual(rows[10].split(",")[0], "10", "row 10 step field is '10' (unpadded)");
@@ -193,11 +207,11 @@ assert.strictEqual(rows[50], "50, 2.2y, +140.6d", "row 50 must be '50, 2.2y, +14
 // ---- 3. Header is a message channel, updated every tick --------------------
 assert.strictEqual(initialHeader, "First keypress...",
     "initial header must be 'First keypress...' -> " + initialHeader);
-// Sequence: tick@10 press (Sent), commit 50 (Step) + re-init, re-init tick
-//           (Sent …y, no press), error tick (ERROR), commit 0 (Step) + re-init,
-//           tick@0 press (Sent 1s).  = 6 header messages.
+// Sequence: tick@step8 press (Sent), commit row 50 (Step) + re-init, re-init
+//           tick (Sent …y, no press), error tick (ERROR), commit row 1 (Step)
+//           + re-init, tick@step0 press (Sent 1s).  = 6 header messages.
 assert.strictEqual(headerUpdates.length, 6, "expected 6 header messages, got " + headerUpdates.length);
-// tick@step10 press -> "Sent 'f', next in <37..66>s"
+// tick@default step8 press -> "Sent 'f', next in [18..32]s"
 assert.ok(/^Sent 'f', next in \d+s$/.test(headerUpdates[0]),
     "header 1 must be a 'Sent 'f', next in Ns' message -> " + headerUpdates[0]);
 // commit step 50 -> "Step 50: 2.2y +140.6d"
@@ -226,8 +240,8 @@ assert.ok(Math.abs(stateObj.delayFloor - 1.0) < 1e-9, "floor at step 0 must be 1
 assert.ok(Math.abs(stateObj.randomExtraDelayCoefficient - 1.0) < 1e-9, "coeff at step 0 must be 1");
 
 // ---- 5. Press behaviour ------------------------------------------------------
-// Presses happen on connected ticks only: tick@step10, tick@step0. The
-// re-init tick (large step-50 countdown) and the disconnected tick do NOT
+// Presses happen on connected ticks only: tick@step8 (default), tick@step0.
+// The re-init tick (large step-50 countdown) and the disconnected tick do NOT
 // press, and the commits themselves do NOT press. Total = 2.
 assert.strictEqual(calls.presses.length, 2, "must press on connected ticks only, got " + calls.presses.length);
 assert.ok(calls.presses.every((c) => c === 0x09), "every press must be the F key 0x09");
@@ -255,7 +269,10 @@ assert.strictEqual(stopped, true, "navigation must stop the event loop");
 
 // ---- 7. Independent math verification of the curves -------------------------
 // (FLOOR_BASE / RAND_BASE are hoisted to the top of this file.)
-// Default step 10 -> (37, 30)
+// Default step 8 -> (18, 15)
+assert.ok(Math.abs(Math.pow(FLOOR_BASE, 8) - 17.9706) < 0.001, "floor(8) ~18.0, got " + Math.pow(FLOOR_BASE, 8));
+assert.ok(Math.abs(Math.pow(RAND_BASE, 8) - 15.1949) < 0.001, "coeff(8) ~15.2, got " + Math.pow(RAND_BASE, 8));
+// Step 10 anchor -> (37, 30)
 assert.ok(Math.abs(Math.pow(FLOOR_BASE, 10) - 37.0) < 0.001, "floor(10) ~37, got " + Math.pow(FLOOR_BASE, 10));
 assert.ok(Math.abs(Math.pow(RAND_BASE, 10) - 30.0) < 0.001, "coeff(10) ~30, got " + Math.pow(RAND_BASE, 10));
 // Step 0 -> (1, 1)
@@ -267,9 +284,9 @@ assert.ok(Math.abs(Math.pow(RAND_BASE, 11) - 42.1535) < 1e-2, "coeff(11) ~42.2")
 // Step 50 is large but finite
 assert.ok(Math.pow(FLOOR_BASE, 50) < 1e9, "floor(50) must be < 1e9");
 assert.ok(Math.pow(RAND_BASE, 50) < 1e9, "coeff(50) must be < 1e9");
-// Default countdown bounds: [37, 66]
-assert.ok(Math.floor(37 + 0.999999 * 30) <= 66, "default max countdown <= 66");
-assert.ok(Math.floor(37 + 0) >= 37, "default min countdown >= 37");
+// Default (step 8) countdown bounds: floor ~17.97, coeff ~15.19 -> [17, 33]
+assert.ok(Math.floor(17.9706 + 0.999999 * 15.1949) <= 33, "default max countdown <= 33");
+assert.ok(Math.floor(17.9706 + 0) >= 17, "default min countdown >= 17");
 
 // ---- 8. Coarse duration formatting ------------------------------------------
 // Mirror of formatDuration (s<3600, h<86400, d<31557600, y above) to pin the
@@ -300,11 +317,12 @@ const padStep = (n) => (n < 10 ? "0" + n : "" + n);
 assert.strictEqual(padStep(30) + ", " + dur(Math.pow(FLOOR_BASE, 30)) + ", +" + dur(Math.pow(RAND_BASE, 30) / 2), rows[30]);
 assert.strictEqual(padStep(50) + ", " + dur(Math.pow(FLOOR_BASE, 50)) + ", +" + dur(Math.pow(RAND_BASE, 50) / 2), rows[50]);
 
-console.log("row 0  :", rows[0]);
-console.log("row 10 :", rows[10]);
-console.log("row 20 :", rows[20]);
-console.log("row 30 :", rows[30]);
-console.log("row 50 :", rows[50]);
+console.log("row 0  (default):", rows[0]);
+console.log("row 1  (step 0) :", rows[1]);
+console.log("row 10 (step 10):", rows[10]);
+console.log("row 20 (step 20):", rows[20]);
+console.log("row 30 (step 30):", rows[30]);
+console.log("row 50 (step 50):", rows[50]);
 console.log("initial header   :", initialHeader);
 console.log("header messages  :", headerUpdates);
 
